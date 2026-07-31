@@ -1,0 +1,1950 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR Life Cycle Lab — ห้องทดลองวงจรชีวิต</title>
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Kanit & Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+
+    <!-- MediaPipe Libraries via CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            font-family: 'Kanit', 'Inter', sans-serif;
+            background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0f172a 100%);
+            color: #f8fafc;
+            overflow: hidden;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.75);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+
+        .glass-button {
+            background: linear-gradient(135deg, rgba(59, 130, 246, 0.8), rgba(37, 99, 235, 0.9));
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 4px 15px rgba(37, 99, 235, 0.4);
+            transition: all 0.2s ease-in-out;
+        }
+
+        .glass-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(37, 99, 235, 0.6);
+            background: linear-gradient(135deg, rgba(96, 165, 250, 0.9), rgba(37, 99, 235, 1));
+        }
+
+        .glass-button:active {
+            transform: translateY(1px);
+        }
+
+        /* Mirrored Video element for natural selfie view */
+        #webcam-video {
+            transform: scaleX(-1);
+            object-fit: cover;
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 0;
+            opacity: 0.25;
+            filter: brightness(0.8) contrast(1.1);
+        }
+
+        /* Direct Unmirrored Interactive Canvas Overlay */
+        #game-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+        }
+
+        /* Custom Scrollbar for Leaderboard */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.5);
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(99, 102, 241, 0.5);
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(129, 140, 248, 0.8);
+        }
+
+        /* Pulse glowing animation */
+        @keyframes subtle-glow {
+            0%, 100% { filter: drop-shadow(0 0 8px rgba(59, 130, 246, 0.6)); }
+            50% { filter: drop-shadow(0 0 16px rgba(147, 51, 234, 0.8)); }
+        }
+
+        .glow-animation {
+            animation: subtle-glow 3s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden select-none">
+
+    <!-- Background Camera Video Stream -->
+    <video id="webcam-video" playsinline muted></video>
+
+    <!-- Interactive Game Canvas Overlay -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- UI Container Overlay -->
+    <div id="ui-container" class="relative z-20 w-full h-full pointer-events-none flex flex-col justify-between p-4 md:p-6">
+
+        <!-- Top Header Bar (Active during gameplay) -->
+        <header id="game-header" class="hidden flex-wrap items-center justify-between gap-2 w-full glass-panel p-3 md:p-4 rounded-2xl pointer-events-auto">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-indigo-600/80 flex items-center justify-center text-xl shadow-inner">
+                    🔬
+                </div>
+                <div>
+                    <h2 id="player-display-name" class="font-bold text-sm md:text-base text-indigo-200">นักวิทยาศาสตร์น้อย</h2>
+                    <div class="flex items-center gap-2 text-xs md:text-sm text-slate-300">
+                        <span>คะแนน: <strong id="score-display" class="text-yellow-400 text-base md:text-lg">0</strong></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Question Progress Bar & Topic -->
+            <div class="flex-1 max-w-md mx-2 md:mx-6">
+                <div class="flex justify-between text-xs text-slate-300 mb-1 font-medium">
+                    <span id="question-number-display">ภารกิจที่ 1 / 10</span>
+                    <span id="difficulty-badge" class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/30 text-emerald-300 border border-emerald-500/40">ง่าย</span>
+                </div>
+                <div class="w-full bg-slate-800/80 rounded-full h-3 border border-slate-700 overflow-hidden p-0.5">
+                    <div id="progress-bar-fill" class="bg-gradient-to-r from-blue-500 to-indigo-500 h-full rounded-full transition-all duration-300" style="width: 10%"></div>
+                </div>
+            </div>
+
+            <!-- Sound & Control Buttons -->
+            <div class="flex items-center gap-2">
+                <button id="sound-toggle-btn" class="w-10 h-10 rounded-xl glass-panel flex items-center justify-center text-lg hover:bg-slate-700/50 transition">
+                    🔊
+                </button>
+                <button id="camera-status-indicator" class="px-3 py-1.5 rounded-xl glass-panel text-xs flex items-center gap-1.5 text-cyan-300">
+                    <span id="cam-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                    <span id="cam-mode-text">Hand AR</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Dynamic Game Prompt Display -->
+        <div id="game-prompt-container" class="hidden w-full max-w-xl mx-auto my-1 md:my-2 glass-panel p-3 md:p-4 rounded-2xl text-center pointer-events-auto border-indigo-500/30 glow-animation">
+            <span class="text-xs uppercase tracking-wider text-indigo-300 font-semibold block mb-0.5">โจทย์การทดลอง</span>
+            <h1 id="question-text" class="text-base md:text-xl font-bold text-white drop-shadow-md">
+                เรียงวงจรชีวิตของผีเสื้อ
+            </h1>
+            <p id="question-hint-sub" class="text-[11px] md:text-xs text-slate-300 mt-1">
+                จีบนิ้วจับการ์ดขั้นตอนด้านบน นำมาวางลงในช่องเรียงลำดับให้ถูกต้อง
+            </p>
+        </div>
+
+        <!-- Action Buttons (Check / Hint) -->
+        <div id="game-actions" class="hidden flex items-center justify-center gap-3 md:gap-4 my-1 md:my-2 pointer-events-auto">
+            <button id="hint-btn" class="px-4 md:px-5 py-2 md:py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs md:text-sm font-semibold flex items-center gap-2 backdrop-blur-md transition shadow-lg">
+                💡 ขอคำใบ้ (-20 คะแนน)
+            </button>
+            <button id="check-btn" class="px-6 md:px-8 py-2.5 md:py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-bold text-sm md:text-base shadow-lg shadow-emerald-900/40 border border-emerald-400/40 flex items-center gap-2 transition transform active:scale-95">
+                ✔️ ตรวจลำดับ
+            </button>
+        </div>
+
+    </div>
+
+
+    <!-- START SCREEN MODAL -->
+    <div id="start-screen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+        <div class="glass-panel w-full max-w-lg rounded-3xl p-6 md:p-8 text-center border-indigo-500/40 shadow-2xl relative overflow-hidden">
+            <div class="absolute -top-10 -left-10 w-32 h-32 bg-indigo-500/20 rounded-full blur-2xl"></div>
+            <div class="absolute -bottom-10 -right-10 w-32 h-32 bg-pink-500/20 rounded-full blur-2xl"></div>
+
+            <div class="inline-block p-3 bg-indigo-600/30 rounded-2xl border border-indigo-400/30 mb-3 text-4xl">
+                🧬
+            </div>
+            <h1 class="text-2xl md:text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-400 mb-1">
+                AR Life Cycle Lab
+            </h1>
+            <p class="text-sm text-indigo-200 mb-6 font-light">ห้องทดลองวงจรชีวิตวิทยาศาตร์ระดับประถม</p>
+
+            <!-- Name Input Field -->
+            <div class="mb-5 text-left">
+                <label for="player-name-input" class="block text-xs text-slate-300 mb-1.5 ml-1 font-medium">ชื่อ-นามสกุล หรือ ชื่อเล่นนักเรียน</label>
+                <input type="text" id="player-name-input" placeholder="กรอกชื่อของคุณ..." maxlength="20"
+                    class="w-full px-4 py-3 rounded-xl bg-slate-900/80 border border-indigo-500/40 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/30 text-center text-lg font-semibold transition">
+            </div>
+
+            <!-- Start Mode Buttons -->
+            <div class="flex flex-col gap-3 mb-6">
+                <button id="start-ar-btn" class="glass-button w-full py-3.5 rounded-xl font-bold text-white text-base flex items-center justify-center gap-2 group">
+                    <span>📷 เริ่มทดลองด้วยกล้อง AR (MediaPipe)</span>
+                </button>
+                <button id="start-touch-btn" class="w-full py-3 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-600 text-slate-200 font-medium text-sm transition">
+                    👆 เล่นด้วยระบบสัมผัส / เมาส์ (Touch Mode)
+                </button>
+            </div>
+
+            <!-- Leaderboard Button -->
+            <div class="pt-4 border-t border-slate-700/60 flex justify-between items-center text-xs">
+                <button id="open-leaderboard-btn" class="text-indigo-300 hover:text-indigo-100 flex items-center gap-1 transition">
+                    🏆 ตารางอันดับสูงสุด
+                </button>
+                <span class="text-slate-400 text-[11px]">วิชาวิทยาศาสตร์ ป.3-ป.4</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- INSTRUCTIONS MODAL -->
+    <div id="instructions-screen" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+        <div class="glass-panel w-full max-w-lg rounded-3xl p-6 text-center border-indigo-500/40 shadow-2xl">
+            <h2 class="text-xl font-bold text-indigo-200 mb-4 flex items-center justify-center gap-2">
+                <span>📖</span> วิธีการเล่นและการควบคุม
+            </h2>
+
+            <div class="grid grid-cols-2 gap-3 mb-6 text-left">
+                <div class="p-3 rounded-2xl bg-slate-900/60 border border-slate-700/60 flex flex-col items-center text-center">
+                    <div class="text-3xl mb-1">👌</div>
+                    <span class="font-semibold text-xs text-indigo-300 mb-1">ท่าจีบนิ้ว (Pinch)</span>
+                    <p class="text-[11px] text-slate-300 leading-relaxed">ใช้นิ้วชี้และนิ้วโป้งหนีบเข้าหากันเพื่อ <strong class="text-yellow-400">จับการ์ด</strong> หรือกดปุ่ม</p>
+                </div>
+                <div class="p-3 rounded-2xl bg-slate-900/60 border border-slate-700/60 flex flex-col items-center text-center">
+                    <div class="text-3xl mb-1">✋</div>
+                    <span class="font-semibold text-xs text-indigo-300 mb-1">กางนิ้วปล่อย (Release)</span>
+                    <p class="text-[11px] text-slate-300 leading-relaxed">แยกนิ้วออกจากกันเพื่อ <strong class="text-emerald-400">วางการ์ด</strong> ลงในช่องเรียงลำดับ</p>
+                </div>
+            </div>
+
+            <div class="bg-indigo-950/40 p-3 rounded-xl border border-indigo-500/20 text-xs text-indigo-200 text-left mb-6 space-y-1.5">
+                <p>🔹 เรียงขั้นตอนชีวิตจากซ้ายไปขวา (ลำดับที่ 1 → 2 → 3 ...)</p>
+                <p>🔹 หากใช้ระบบสัมผัส สามารถแตะลากการ์ดได้ตามปกติ</p>
+                <p>🔹 เมื่อเรียงครบทุกช่อง ให้กดปุ่ม <strong class="text-emerald-300">"ตรวจลำดับ"</strong></p>
+            </div>
+
+            <button id="begin-experiment-btn" class="glass-button w-full py-3.5 rounded-xl font-bold text-white text-base">
+                🧪 เริ่มทำการทดลอง!
+            </button>
+        </div>
+    </div>
+
+    <!-- RESULT SUMMARY SCREEN -->
+    <div id="result-screen" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
+        <div class="glass-panel w-full max-w-md rounded-3xl p-6 text-center border-indigo-500/40 shadow-2xl">
+            <div class="text-5xl mb-2">🎉</div>
+            <h2 class="text-2xl font-bold text-white mb-1">ผลการทดลองวิทยาศาตร์</h2>
+            <p id="result-player-name" class="text-indigo-300 text-sm font-medium mb-4">คุณ: นักวิทยาศาสตร์น้อย</p>
+
+            <!-- Stats Card Grid -->
+            <div class="grid grid-cols-2 gap-3 mb-5">
+                <div class="bg-slate-900/70 p-3 rounded-2xl border border-slate-800">
+                    <span class="text-[11px] text-slate-400 block">คะแนนรวม</span>
+                    <span id="final-score" class="text-2xl font-extrabold text-yellow-400">0</span>
+                    <span class="text-[10px] text-slate-500 block">คะแนน</span>
+                </div>
+                <div class="bg-slate-900/70 p-3 rounded-2xl border border-slate-800">
+                    <span class="text-[11px] text-slate-400 block">ความถูกต้อง</span>
+                    <span id="final-percentage" class="text-2xl font-extrabold text-emerald-400">0%</span>
+                    <span id="final-correct-ratio" class="text-[10px] text-slate-400 block">ตอบถูก 0 / 10 ข้อ</span>
+                </div>
+                <div class="bg-slate-900/70 p-3 rounded-2xl border border-slate-800">
+                    <span class="text-[11px] text-slate-400 block">แก้ไขผิดพลาด</span>
+                    <span id="final-wrong-count" class="text-lg font-bold text-rose-400">0 ครั้ง</span>
+                </div>
+                <div class="bg-slate-900/70 p-3 rounded-2xl border border-slate-800">
+                    <span class="text-[11px] text-slate-400 block">เวลาที่ใช้</span>
+                    <span id="final-time-taken" class="text-lg font-bold text-cyan-300">00:00</span>
+                </div>
+            </div>
+
+            <!-- Grade Rank Banner -->
+            <div id="grade-badge" class="p-3 rounded-xl bg-indigo-900/40 border border-indigo-500/30 text-indigo-200 text-sm font-semibold mb-6">
+                ระดับ: นักวิจัยยอดเยี่ยม 🌟
+            </div>
+
+            <div class="flex gap-3">
+                <button id="show-leaderboard-from-result-btn" class="flex-1 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm border border-slate-600 transition">
+                    🏆 อันดับสูงสุด
+                </button>
+                <button id="restart-game-btn" class="flex-1 glass-button py-3 rounded-xl font-bold text-white text-sm">
+                    🔄 เล่นอีกครั้ง
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- LEADERBOARD MODAL -->
+    <div id="leaderboard-screen" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
+        <div class="glass-panel w-full max-w-lg rounded-3xl p-6 text-center border-indigo-500/40 shadow-2xl flex flex-col max-h-[85vh]">
+            <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-700/60">
+                <h2 class="text-xl font-bold text-indigo-200 flex items-center gap-2">
+                    🏆 ตารางอันดับนักวิทยาศาสตร์ยอดเยี่ยม
+                </h2>
+                <button id="close-leaderboard-btn" class="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center font-bold text-sm">
+                    ✕
+                </button>
+            </div>
+
+            <div class="overflow-y-auto flex-1 pr-1" id="leaderboard-list">
+                <!-- High Score List Items injected here -->
+            </div>
+
+            <div class="pt-4 mt-2 border-t border-slate-700/60">
+                <button id="back-from-leaderboard-btn" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition">
+                    ย้อนกลับ
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        
+        // SCIENTIFIC QUESTION BANK (32 Scientifically Accurate Tasks for P.3 - P.4)
+        const QUESTION_BANK = [
+            {
+                id: "life001",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของผีเสื้อ (Metamorphosis)",
+                items: [
+                    { id: "egg", label: "ไข่", emoji: "🥚" },
+                    { id: "larva", label: "หนอนผีเสื้อ", emoji: "🐛" },
+                    { id: "pupa", label: "ดักแด้", emoji: "🟤" },
+                    { id: "adult", label: "ผีเสื้อตัวเต็มวัย", emoji: "🦋" }
+                ],
+                correctOrder: ["egg", "larva", "pupa", "adult"],
+                explanation: "ผีเสื้อมีการเปลี่ยนแปลงรูปร่างแบบสมบูรณ์ 4 ขั้นตอน: ไข่ → หนอน → ดักแด้ → ตัวเต็มวัย"
+            },
+            {
+                id: "life002",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของกบ",
+                items: [
+                    { id: "egg", label: "ไข่กบ", emoji: "⚪" },
+                    { id: "tadpole1", label: "ลูกอ๊อด", emoji: "🐟" },
+                    { id: "tadpole2", label: "ลูกอ๊อดมีขา", emoji: "🐸" },
+                    { id: "adult", label: "กบตัวเต็มวัย", emoji: "🐸" }
+                ],
+                correctOrder: ["egg", "tadpole1", "tadpole2", "adult"],
+                explanation: "กบวางไข่ในน้ำ ฟักเป็นลูกอ๊อด หางงอกและมีขาขึ้น จากนั้นหางหดหายกลายเป็นกบตัวเต็มวัย"
+            },
+            {
+                id: "life003",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของยุง",
+                items: [
+                    { id: "egg", label: "ไข่ยุง", emoji: "🥚" },
+                    { id: "larva", label: "ลูกน้ำ", emoji: "〰️" },
+                    { id: "pupa", label: "ตัวโม่ง", emoji: "🌀" },
+                    { id: "adult", label: "ยุงตัวเต็มวัย", emoji: "🦟" }
+                ],
+                correctOrder: ["egg", "larva", "pupa", "adult"],
+                explanation: "ยุงวางไข่บนเหนือน้ำ กลายเป็นลูกน้ำ ตัวโม่ง และลอกคราบเป็นยุงตัวเต็มวัย"
+            },
+            {
+                id: "life004",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของไก่",
+                items: [
+                    { id: "egg", label: "ไข่ไก่", emoji: "🥚" },
+                    { id: "hatching", label: "ลูกไก่ฟักตัว", emoji: "🐣" },
+                    { id: "chick", label: "ลูกไก่", emoji: "🐥" },
+                    { id: "adult", label: "ไก่ตัวเต็มวัย", emoji: "🐔" }
+                ],
+                correctOrder: ["egg", "hatching", "chick", "adult"],
+                explanation: "แม่ไก่ออกไข่ ฟักตัวเป็นลูกไก่ และเจริญเติบโตกลายเป็นไก่ตัวเต็มวัย"
+            },
+            {
+                id: "plant001",
+                difficulty: "easy",
+                question: "เรียงขั้นตอนการเจริญเติบโตของต้นถั่ว",
+                items: [
+                    { id: "seed", label: "เมล็ดถั่ว", emoji: "🫘" },
+                    { id: "sprout", label: "รากงอก", emoji: "🌱" },
+                    { id: "seedling", label: "ต้นกล้า", emoji: "🌿" },
+                    { id: "plant", label: "ต้นเจริญเติบโต", emoji: "🪴" }
+                ],
+                correctOrder: ["seed", "sprout", "seedling", "plant"],
+                explanation: "เมล็ดถั่วได้รับน้ำจนพองตัว รากแก้วงอกลงดิน ตามด้วยลำต้นและใบเลี้ยงชูขึ้น"
+            },
+            {
+                id: "plant002",
+                difficulty: "medium",
+                question: "เรียงขั้นตอนการเจริญเติบโตของข้าว",
+                items: [
+                    { id: "grain", label: "เมล็ดข้าว", emoji: "🌾" },
+                    { id: "sprout", label: "ระยะต้นกล้า", emoji: "🌱" },
+                    { id: "tillering", label: "ระยะแตกกอ", emoji: "🌿" },
+                    { id: "flowering", label: "ออกดอกและออกรวง", emoji: "🌾" }
+                ],
+                correctOrder: ["grain", "sprout", "tillering", "flowering"],
+                explanation: "ต้นข้าวเริ่มจากเมล็ด แตกเป็นต้นกล้า เจริญเติบโตแตกกอ และออกรวงข้าวสีทอง"
+            },
+            {
+                id: "human001",
+                difficulty: "medium",
+                question: "เรียงลำดับช่วงวัยของมนุษย์",
+                items: [
+                    { id: "baby", label: "วัยทารก", emoji: "👶" },
+                    { id: "child", label: "วัยเด็ก", emoji: "🧒" },
+                    { id: "teen", label: "วัยรุ่น", emoji: "🧑" },
+                    { id: "adult", label: "วัยผู้ใหญ่", emoji: "🧔" },
+                    { id: "elder", label: "วัยชรา", emoji: "👵" }
+                ],
+                correctOrder: ["baby", "child", "teen", "adult", "elder"],
+                explanation: "มนุษย์มีการเจริญเติบโตตามลำดับช่วงวัยตั้งแต่วัยทารกจนถึงวัยชรา"
+            },
+            {
+                id: "water001",
+                difficulty: "medium",
+                question: "เรียงลำดับกระบวนการเกิดวัฏจักรน้ำ",
+                items: [
+                    { id: "water", label: "น้ำในแหล่งน้ำ", emoji: "🌊" },
+                    { id: "evaporation", label: "การระเหยเป็นไอ", emoji: "♨️" },
+                    { id: "condensation", label: "ควบแน่นเป็นเมฆ", emoji: "☁️" },
+                    { id: "rain", label: "ตกลงมาเป็นฝน", emoji: "🌧️" }
+                ],
+                correctOrder: ["water", "evaporation", "condensation", "rain"],
+                explanation: "ความร้อนทำให้น้ำระเหยเป็นไอ ลอยสูงขึ้นกระทบความเย็นควบแน่นเป็นเมฆและตกลงมาเป็นฝน"
+            },
+            {
+                id: "rain001",
+                difficulty: "easy",
+                question: "เรียงขั้นตอนการเกิดฝน",
+                items: [
+                    { id: "vapor", label: "ไอน้ำลอยสูงขึ้น", emoji: "💨" },
+                    { id: "cool", label: "กระทบความเย็น", emoji: "❄️" },
+                    { id: "cloud", label: "รวมตัวเป็นเมฆ", emoji: "☁️" },
+                    { id: "precipitation", label: "กลั่นตัวเป็นหยดน้ำฝน", emoji: "🌧️" }
+                ],
+                correctOrder: ["vapor", "cool", "cloud", "precipitation"],
+                explanation: "ไอน้ำลอยสูงกระทบความเย็น ควบแน่นเป็นเมฆ และตกลงมาเป็นหยดน้ำฝน"
+            },
+            {
+                id: "insect001",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของแมลงวัน",
+                items: [
+                    { id: "egg", label: "ไข่แมลงวัน", emoji: "⚪" },
+                    { id: "maggot", label: "หนอนแมลงวัน", emoji: "🐛" },
+                    { id: "pupa", label: "ดักแด้", emoji: "🟤" },
+                    { id: "adult", label: "แมลงวันตัวเต็มวัย", emoji: "🪰" }
+                ],
+                correctOrder: ["egg", "maggot", "pupa", "adult"],
+                explanation: "แมลงวันวางไข่ ฟักเป็นหนอนแมลงวัน เข้าดักแด้ แล้วกลายเป็นแมลงวันตัวเต็มวัย"
+            },
+            {
+                id: "bee001",
+                difficulty: "medium",
+                question: "เรียงวงจรชีวิตของผึ้ง",
+                items: [
+                    { id: "egg", label: "ไข่ผึ้ง", emoji: "🥚" },
+                    { id: "larva", label: "ตัวอ่อน", emoji: "🐛" },
+                    { id: "pupa", label: "ดักแด้ในรัง", emoji: "🍯" },
+                    { id: "adult", label: "ผึ้งตัวเต็มวัย", emoji: "🐝" }
+                ],
+                correctOrder: ["egg", "larva", "pupa", "adult"],
+                explanation: "นางพญาผึ้งวางไข่ในรวงผึ้ง ฟักเป็นตัวอ่อน เข้าดักแด้ และกลายเป็นผึ้งงาน"
+            },
+            {
+                id: "grasshopper001",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของตั๊กแตน (แบบไม่สมบูรณ์)",
+                items: [
+                    { id: "egg", label: "ไข่ตั๊กแตน", emoji: "🥚" },
+                    { id: "nymph", label: "ตัวอ่อน (ไม่มีปีก)", emoji: "🦗" },
+                    { id: "adult", label: "ตั๊กแตนตัวเต็มวัย", emoji: "🦗" }
+                ],
+                correctOrder: ["egg", "nymph", "adult"],
+                explanation: "ตั๊กแตนมีการเปลี่ยนแปลงรูปร่างไม่สมบูรณ์ 3 ขั้นตอน: ไข่ → ตัวอ่อน → ตัวเต็มวัย"
+            },
+            {
+                id: "plant003",
+                difficulty: "hard",
+                question: "เรียงวงจรชีวิตของพืชดอก",
+                items: [
+                    { id: "seed", label: "เมล็ดพืช", emoji: "🫘" },
+                    { id: "sprout", label: "ต้นกล้า", emoji: "🌱" },
+                    { id: "flower", label: "ออกดอกสืบพันธุ์", emoji: "🌸" },
+                    { id: "fruit", label: "ติดผลและมีเมล็ด", emoji: "🍎" }
+                ],
+                correctOrder: ["seed", "sprout", "flower", "fruit"],
+                explanation: "พืชดอกเริ่มจากเมล็ด เจริญเป็นต้นกล้า ออกดอกผสมเกสร และติดผลภายในมีเมล็ด"
+            },
+            {
+                id: "turtle001",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของเต่าทะเล",
+                items: [
+                    { id: "nest", label: "ไข่ในรังทราย", emoji: "🪺" },
+                    { id: "hatchling", label: "ลูกเต่าฟักตัว", emoji: "🐢" },
+                    { id: "sea", label: "ลูกเต่าลงทะเล", emoji: "🌊" },
+                    { id: "adult", label: "เต่าทะเลตัวเต็มวัย", emoji: "🐢" }
+                ],
+                correctOrder: ["nest", "hatchling", "sea", "adult"],
+                explanation: "แม่เต่าขึ้นมาวางไข่บนชายหาด ลูกเต่าฟักตัว เดินลงสู่ทะเล และเติบโตเป็นเต่าเต็มวัย"
+            },
+            {
+                id: "dragonfly001",
+                difficulty: "medium",
+                question: "เรียงวงจรชีวิตของแมลงปอ",
+                items: [
+                    { id: "egg", label: "ไข่ในน้ำ", emoji: "💧" },
+                    { id: "nymph", label: "ตัวอ่อนในน้ำ (ตัวโม่ง)", emoji: "🦗" },
+                    { id: "adult", label: "แมลงปอตัวเต็มวัย", emoji: "🚁" }
+                ],
+                correctOrder: ["egg", "nymph", "adult"],
+                explanation: "แมลงปอวางไข่ในน้ำ ตัวอ่อนอาศัยในน้ำ ก่อนจะขึ้นมาลอกคราบเป็นแมลงปอบินได้"
+            },
+            {
+                id: "crab001",
+                difficulty: "hard",
+                question: "เรียงวงจรชีวิตของปูทะเล",
+                items: [
+                    { id: "egg", label: "ไข่ปูใต้หน้าอก", emoji: "🥚" },
+                    { id: "zoea", label: "ตัวอ่อนโซเอีย", emoji: "👾" },
+                    { id: "megalopa", label: "ตัวอ่อนเมกะโลปา", emoji: "🦀" },
+                    { id: "adult", label: "ปูตัวเต็มวัย", emoji: "🦀" }
+                ],
+                correctOrder: ["egg", "zoea", "megalopa", "adult"],
+                explanation: "ปูฟักไข่เป็นตัวอ่อนลอยในน้ำ (Zoea) พัฒนาเป็น Megalopa และลงสู่พื้นกลายเป็นปู"
+            },
+            {
+                id: "fish001",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของปลากัด",
+                items: [
+                    { id: "bubble", label: "ไข่ในหวอด", emoji: "🫧" },
+                    { id: "fry", label: "ลูกปลาวัยอ่อน", emoji: "🐟" },
+                    { id: "juvenile", label: "ปลาวัยรุ่น", emoji: "🐠" },
+                    { id: "adult", label: "ปลากัดตัวเต็มวัย", emoji: "🐟" }
+                ],
+                correctOrder: ["bubble", "fry", "juvenile", "adult"],
+                explanation: "ตัวผู้สร้างหวอด ฟักไข่เป็นลูกปลา เลี้ยงดูจนเติบโตเป็นปลากัดสีสวยงาม"
+            },
+            {
+                id: "coconut001",
+                difficulty: "medium",
+                question: "เรียงการเจริญเติบโตของมะพร้าว",
+                items: [
+                    { id: "nut", label: "ผลมะพร้าวแก่", emoji: "🥥" },
+                    { id: "sprout", label: "งอกงวงมะพร้าว", emoji: "🌱" },
+                    { id: "sapling", label: "ต้นกล้ามะพร้าว", emoji: "🌴" },
+                    { id: "tree", label: "ต้นมะพร้าวติดผล", emoji: "🥥" }
+                ],
+                correctOrder: ["nut", "sprout", "sapling", "tree"],
+                explanation: "ผลมะพร้าวแห้งหล่นลงพื้น งอกต้นอ่อนจากตา จนกลายเป็นต้นมะพร้าวสูงใหญ่"
+            },
+            {
+                id: "corn001",
+                difficulty: "medium",
+                question: "เรียงขั้นตอนการเจริญเติบโตของข้าวโพด",
+                items: [
+                    { id: "seed", label: "เมล็ดข้าวโพด", emoji: "🌽" },
+                    { id: "sprout", label: "ต้นกล้า", emoji: "🌱" },
+                    { id: "tassel", label: "ต้นออกดอก", emoji: "🌿" },
+                    { id: "ear", label: "ฝักข้าวโพดสมบูรณ์", emoji: "🌽" }
+                ],
+                correctOrder: ["seed", "sprout", "tassel", "ear"],
+                explanation: "ปลูกเมล็ดข้าวโพด งอกเป็นต้นกล้า ออกดอกเกสรผู้และเมีย จนกระทั่งติดฝัก"
+            },
+            {
+                id: "silkworm001",
+                difficulty: "hard",
+                question: "เรียงวงจรชีวิตของหนอนไหม",
+                items: [
+                    { id: "egg", label: "ไข่ไหม", emoji: "⚪" },
+                    { id: "worm", label: "หนอนไหมกินใบหม่อน", emoji: "🐛" },
+                    { id: "cocoon", label: "ชักใยทำรังดักแด้", emoji: "🧶" },
+                    { id: "moth", label: "ผีเสื้อไหมตัวเต็มวัย", emoji: "🦋" }
+                ],
+                correctOrder: ["egg", "worm", "cocoon", "moth"],
+                explanation: "หนอนไหมกินใบหม่อนจนโต ชักใยหุ้มตัวเองเป็นรังไหม ก่อนออกจากรังเป็นผีเสื้อไหม"
+            },
+            {
+                id: "germination001",
+                difficulty: "medium",
+                question: "เรียงขั้นตอนการงอกของเมล็ดพืช",
+                items: [
+                    { id: "water", label: "เมล็ดดูดน้ำและพองตัว", emoji: "💧" },
+                    { id: "coat", label: "เปลือกเมล็ดปริออก", emoji: "🫘" },
+                    { id: "root", label: "รากแก้วงอกลงดิน", emoji: "🌱" },
+                    { id: "shoot", label: "ใบเลี้ยงชูขึ้นเหนือดิน", emoji: "🌿" }
+                ],
+                correctOrder: ["water", "coat", "root", "shoot"],
+                explanation: "เมล็ดได้รับน้ำ ความชื้น และออกซิเจน รากจะงอกลงด้านล่าง และยอดชูขึ้นด้านบน"
+            },
+            {
+                id: "photosynthesis001",
+                difficulty: "hard",
+                question: "เรียงกระบวนการสังเคราะห์ด้วยแสงของพืช",
+                items: [
+                    { id: "input", label: "ดูดน้ำและแก๊สคาร์บอนไดออกไซด์", emoji: "🌧️" },
+                    { id: "sunlight", label: "คลอโรฟิลล์รับแสงอาทิตย์", emoji: "☀️" },
+                    { id: "output", label: "ได้น้ำตาลแป้งและแก๊สออกซิเจน", emoji: "🍃" }
+                ],
+                correctOrder: ["input", "sunlight", "output"],
+                explanation: "พืชใช้ใบรับแสงอาทิตย์ ทำปฏิกิริยากับน้ำและ CO2 สร้างอาหาร (น้ำตาล) และปล่อย O2"
+            },
+            {
+                id: "sparrow001",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของนกกระจอก",
+                items: [
+                    { id: "egg", label: "ไข่นกในรัง", emoji: "🪺" },
+                    { id: "chick", label: "ลูกนกแรกเกิด", emoji: "🐣" },
+                    { id: "fledgling", label: "ลูกนกเริ่มฝึกบิน", emoji: "🐦" },
+                    { id: "adult", label: "นกตัวเต็มวัย", emoji: "🦅" }
+                ],
+                correctOrder: ["egg", "chick", "fledgling", "adult"],
+                explanation: "นกวางไข่ในรัง ฟักเป็นลูกนก พ่อแม่อาหารมาป้อนจนแข็งแรงเริ่มฝึกบิน"
+            },
+            {
+                id: "shrimp001",
+                difficulty: "hard",
+                question: "เรียงวงจรชีวิตของกุ้งกุลาดำ",
+                items: [
+                    { id: "egg", label: "ไข่กุ้ง", emoji: "🥚" },
+                    { id: "nauplius", label: "ตัวอ่อนนอเพลียส", emoji: "👾" },
+                    { id: "mysis", label: "ตัวอ่อนไมซิส", emoji: "🦐" },
+                    { id: "adult", label: "กุ้งตัวเต็มวัย", emoji: "🦐" }
+                ],
+                correctOrder: ["egg", "nauplius", "mysis", "adult"],
+                explanation: "กุ้งวางไข่ลอยในน้ำ พัฒนาผ่านระยะตัวอ่อนหลายขั้นตอนจนเป็นกุ้งตัวเต็มวัย"
+            },
+            {
+                id: "ladybug001",
+                difficulty: "medium",
+                question: "เรียงวงจรชีวิตของแมลงเต่าทอง",
+                items: [
+                    { id: "egg", label: "ไข่ใต้ใบไม้", emoji: "🟡" },
+                    { id: "larva", label: "ตัวอ่อนหนอนกินเพลี้ย", emoji: "🐛" },
+                    { id: "pupa", label: "ดักแด้เกาะใบไม้", emoji: "🟤" },
+                    { id: "adult", label: "แมลงเต่าทองตัวเต็มวัย", emoji: "🐞" }
+                ],
+                correctOrder: ["egg", "larva", "pupa", "adult"],
+                explanation: "แมลงเต่าทองเปลี่ยนรูปร่าง 4 ขั้นตอน เป็นแมลงที่มีประโยชน์ช่วยจับศัตรูพืช"
+            },
+            {
+                id: "dog001",
+                difficulty: "easy",
+                question: "เรียงลำดับการเติบโตของสุนัข",
+                items: [
+                    { id: "newborn", label: "ลูกสุนัขเพิ่งเกิด (ตาปิด)", emoji: "🐶" },
+                    { id: "weaning", label: "ลูกสุนัขหย่านม", emoji: "🐕" },
+                    { id: "juvenile", label: "สุนัขวัยรุ่น", emoji: "🦮" },
+                    { id: "adult", label: "สุนัขตัวเต็มวัย", emoji: "🐕‍🦺" }
+                ],
+                correctOrder: ["newborn", "weaning", "juvenile", "adult"],
+                explanation: "สุนัขเป็นสัตว์เลี้ยงลูกด้วยนม คลอดลูกเป็นตัว ดื่มนมแม่จนโตเต็มวัย"
+            },
+            {
+                id: "soil001",
+                difficulty: "hard",
+                question: "เรียงวัฏจักรการเกิดฮิวมัสในดิน",
+                items: [
+                    { id: "organic", label: "ซากพืชซากสัตว์ทับถม", emoji: "🍂" },
+                    { id: "decomposing", label: "จุลินทรีย์ย่อยสลาย", emoji: "🪱" },
+                    { id: "humus", label: "กลายเป็นฮิวมัสสีเข้ม", emoji: "🟤" },
+                    { id: "nutrient", label: "พืชดูดซึมธาตุอาหาร", emoji: "🌱" }
+                ],
+                correctOrder: ["organic", "decomposing", "humus", "nutrient"],
+                explanation: "ซากสิ่งมีชีวิตถูกย่อยสลายกลายเป็นฮิวมัส เพิ่มแร่ธาตุอุดมสมบูรณ์ให้แก่ดิน"
+            },
+            {
+                id: "orange001",
+                difficulty: "medium",
+                question: "เรียงขั้นตอนการเจริญเติบโตของต้นส้ม",
+                items: [
+                    { id: "seed", label: "เมล็ดส้ม", emoji: "🍊" },
+                    { id: "sprout", label: "ต้นกล้าส้ม", emoji: "🌱" },
+                    { id: "blossom", label: "ต้นส้มออกดอก", emoji: "🌸" },
+                    { id: "fruit", label: "ผลส้มสุกสีส้ม", emoji: "🍊" }
+                ],
+                correctOrder: ["seed", "sprout", "blossom", "fruit"],
+                explanation: "เพาะเมล็ดส้ม เกิดเป็นต้นกล้า เจริญเติบโตจนออกดอกและติดผลส้มสุก"
+            },
+            {
+                id: "cockroach001",
+                difficulty: "medium",
+                question: "เรียงวงจรชีวิตของแมลงสาบ",
+                items: [
+                    { id: "egg", label: "ฝักไข่แมลงสาบ", emoji: "🟤" },
+                    { id: "nymph", label: "ตัวอ่อนลอกคราบ", emoji: "🪳" },
+                    { id: "adult", label: "แมลงสาบตัวเต็มวัย", emoji: "🪳" }
+                ],
+                correctOrder: ["egg", "nymph", "adult"],
+                explanation: "แมลงสาบมีวงจรชีวิตแบบไม่สมบูรณ์ 3 ระยะ ตัวอ่อนมีลักษณะคล้ายตัวเต็มวัยแต่ไม่มีปีก"
+            },
+            {
+                id: "spider001",
+                difficulty: "easy",
+                question: "เรียงวงจรชีวิตของแมงมุม",
+                items: [
+                    { id: "sac", label: "ถุงไข่ใยแมงมุม", emoji: "🕸️" },
+                    { id: "spiderling", label: "ลูกแมงมุมตัวเล็ก", emoji: "🕷️" },
+                    { id: "adult", label: "แมงมุมตัวเต็มวัย", emoji: "🕷️" }
+                ],
+                correctOrder: ["sac", "spiderling", "adult"],
+                explanation: "แมงมุมวางไข่ในถุงใย ฟักเป็นลูกแมงมุมตัวเล็ก และลอกคราบโตเป็นแมงมุมเต็มวัย"
+            },
+            {
+                id: "sunflower001",
+                difficulty: "medium",
+                question: "เรียงการเจริญเติบโตของทานตะวัน",
+                items: [
+                    { id: "seed", label: "เมล็ดทานตะวัน", emoji: "🌻" },
+                    { id: "sprout", label: "ต้นกล้าชูใบ", emoji: "🌱" },
+                    { id: "bud", label: "ดอกตาดอกหันหาแสง", emoji: "☀️" },
+                    { id: "bloom", label: "ดอกทานตะวันบานสะพรั่ง", emoji: "🌻" }
+                ],
+                correctOrder: ["seed", "sprout", "bud", "bloom"],
+                explanation: "ทานตะวันงอกงาม หันหน้าเข้าหาดวงอาทิตย์ จนดอกบานสะพรั่งและสร้างเมล็ดใหม่"
+            },
+            {
+                id: "fly002",
+                difficulty: "easy",
+                question: "เรียงขั้นตอนการเจริญเติบโตของผีเสื้อกลางคืน",
+                items: [
+                    { id: "egg", label: "ไข่", emoji: "🥚" },
+                    { id: "caterpillar", label: "หนอนกินใบไม้", emoji: "🐛" },
+                    { id: "cocoon", label: "ดักแด้รังไหม", emoji: "🟤" },
+                    { id: "moth", label: "ผีเสื้อกลางคืน", emoji: "🦋" }
+                ],
+                correctOrder: ["egg", "caterpillar", "cocoon", "moth"],
+                explanation: "ผีเสื้อกลางคืนมีการเปลี่ยนแปลงรูปร่างครบ 4 ขั้นตอนเช่นเดียวกับผีเสื้อกลางวัน"
+            }
+        ];
+
+        function validateQuestionBank(bank) {
+            const validBank = [];
+            bank.forEach((q, idx) => {
+                let isValid = true;
+                if (!q.id || !q.question || !Array.isArray(q.items) || !Array.isArray(q.correctOrder)) {
+                    isValid = false;
+                }
+                if (q.items.length < 3 || q.items.length > 6) isValid = false;
+                if (q.items.length !== q.correctOrder.length) isValid = false;
+
+                // Check item IDs match correctOrder IDs
+                const itemIds = q.items.map(i => i.id);
+                const hasAllIds = q.correctOrder.every(id => itemIds.includes(id));
+                if (!hasAllIds) isValid = false;
+
+                if (isValid) {
+                    validBank.push(q);
+                } else {
+                    console.warn(`Question index ${idx} failed validation and was removed.`);
+                }
+            });
+            return validBank;
+        }
+
+        const VALIDATED_QUESTIONS = validateQuestionBank(QUESTION_BANK);
+
+        class SoundFX {
+            constructor() {
+                this.ctx = null;
+                this.enabled = true;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            playTone(freq, type = 'sine', duration = 0.1, gainVal = 0.1) {
+                if (!this.enabled) return;
+                try {
+                    this.init();
+                    if (!this.ctx) return;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    gain.gain.setValueAtTime(gainVal, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + duration);
+                } catch (e) { }
+            }
+
+            grab() {
+                this.playTone(440, 'sine', 0.08, 0.15);
+            }
+
+            release() {
+                this.playTone(330, 'sine', 0.08, 0.12);
+            }
+
+            snap() {
+                this.playTone(600, 'triangle', 0.1, 0.2);
+            }
+
+            correct() {
+                if (!this.enabled) return;
+                try {
+                    this.init();
+                    if (!this.ctx) return;
+                    const now = this.ctx.currentTime;
+                    const freqs = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+                    freqs.forEach((f, i) => {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc.frequency.setValueAtTime(f, now + i * 0.08);
+                        gain.gain.setValueAtTime(0.15, now + i * 0.08);
+                        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.25);
+                        osc.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc.start(now + i * 0.08);
+                        osc.stop(now + i * 0.08 + 0.25);
+                    });
+                } catch (e) { }
+            }
+
+            wrong() {
+                if (!this.enabled) return;
+                try {
+                    this.init();
+                    if (!this.ctx) return;
+                    const now = this.ctx.currentTime;
+                    [220, 180].forEach((f, i) => {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc.type = 'sawtooth';
+                        osc.frequency.setValueAtTime(f, now + i * 0.12);
+                        gain.gain.setValueAtTime(0.15, now + i * 0.12);
+                        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + 0.2);
+                        osc.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc.start(now + i * 0.12);
+                        osc.stop(now + i * 0.12 + 0.2);
+                    });
+                } catch (e) { }
+            }
+
+            hint() {
+                this.playTone(880, 'sine', 0.2, 0.15);
+            }
+        }
+
+        const sound = new SoundFX();
+
+        const LEADERBOARD_KEY = "arLifeCycleLabLeaderboard";
+
+        // Main App State
+        const state = {
+            playerName: "นักวิทยาศาสตร์น้อย",
+            useTouchMode: false,
+            soundEnabled: true,
+            currentQuestions: [],
+            currentQuestionIndex: 0,
+            score: 0,
+            totalWrongAttempts: 0,
+            startTimeMs: 0,
+            completionTimeMs: 0,
+            gameActive: false,
+            
+            // Hand Tracking State
+            handDetected: false,
+            landmarks: null,
+            rawCursor: { x: 0, y: 0 },
+            smoothCursor: { x: 0, y: 0 },
+            isPinching: false,
+            pinchState: "none", // "none" | "hover" | "grabbed" | "missed"
+            
+            // Interactive Dragging State
+            cards: [], // Floating cards available
+            slots: [], // Fixed sequence target slots
+            draggedCard: null,
+            dragOffset: { x: 0, y: 0 },
+            
+            // Checking Result Animation
+            isChecking: false,
+            isCorrectAnswer: false,
+            wrongSlots: [], // Slot indices that had wrong card
+            hintHighlightIndex: null,
+            hintTimer: null
+        };
+
+        // DOM Element Cache
+        const videoElement = document.getElementById('webcam-video');
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+
+        const startScreen = document.getElementById('start-screen');
+        const instructionsScreen = document.getElementById('instructions-screen');
+        const resultScreen = document.getElementById('result-screen');
+        const leaderboardScreen = document.getElementById('leaderboard-screen');
+
+        const gameHeader = document.getElementById('game-header');
+        const gamePromptContainer = document.getElementById('game-prompt-container');
+        const gameActions = document.getElementById('game-actions');
+
+        const playerNameInput = document.getElementById('player-name-input');
+        const playerDisplayName = document.getElementById('player-display-name');
+        const scoreDisplay = document.getElementById('score-display');
+        const questionNumberDisplay = document.getElementById('question-number-display');
+        const difficultyBadge = document.getElementById('difficulty-badge');
+        const progressBarFill = document.getElementById('progress-bar-fill');
+        const questionText = document.getElementById('question-text');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if (state.gameActive) {
+                repositionCardsAndSlots();
+            }
+        }
+        window.addEventListener('resize', resizeCanvas);
+        window.addEventListener('orientationchange', resizeCanvas);
+
+        function getRandomizedQuestions() {
+            const easy = VALIDATED_QUESTIONS.filter(q => q.difficulty === 'easy');
+            const medium = VALIDATED_QUESTIONS.filter(q => q.difficulty === 'medium');
+            const hard = VALIDATED_QUESTIONS.filter(q => q.difficulty === 'hard');
+
+            function shuffle(arr) {
+                const a = [...arr];
+                for (let i = a.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [a[i], a[j]] = [a[j], a[i]];
+                }
+                return a;
+            }
+
+            const pickedEasy = shuffle(easy).slice(0, 4);
+            const pickedMedium = shuffle(medium).slice(0, 4);
+            const pickedHard = shuffle(hard).slice(0, 2);
+
+            let selected = [...pickedEasy, ...pickedMedium, ...pickedHard];
+            if (selected.length < 10) {
+                // Fill if bank is small
+                const remaining = VALIDATED_QUESTIONS.filter(q => !selected.includes(q));
+                selected = [...selected, ...shuffle(remaining).slice(0, 10 - selected.length)];
+            }
+
+            return shuffle(selected);
+        }
+
+        function initCurrentQuestion() {
+            const q = state.currentQuestions[state.currentQuestionIndex];
+            state.isChecking = false;
+            state.isCorrectAnswer = false;
+            state.wrongSlots = [];
+            state.hintHighlightIndex = null;
+            if (state.hintTimer) clearTimeout(state.hintTimer);
+
+            // Update Header UI
+            questionNumberDisplay.textContent = `ภารกิจที่ ${state.currentQuestionIndex + 1} / ${state.currentQuestions.length}`;
+            questionText.textContent = q.question;
+            scoreDisplay.textContent = state.score;
+            
+            const pct = ((state.currentQuestionIndex + 1) / state.currentQuestions.length) * 100;
+            progressBarFill.style.width = `${pct}%`;
+
+            if (q.difficulty === 'easy') {
+                difficultyBadge.textContent = 'ง่าย';
+                difficultyBadge.className = "px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/30 text-emerald-300 border border-emerald-500/40";
+            } else if (q.difficulty === 'medium') {
+                difficultyBadge.textContent = 'ปานกลาง';
+                difficultyBadge.className = "px-2 py-0.5 rounded-full text-[10px] bg-amber-500/30 text-amber-300 border border-amber-500/40";
+            } else {
+                difficultyBadge.textContent = 'ยาก';
+                difficultyBadge.className = "px-2 py-0.5 rounded-full text-[10px] bg-rose-500/30 text-rose-300 border border-rose-500/40";
+            }
+
+            // Shuffle initial card order (Ensure it does not match correctOrder on start)
+            let shuffledItems = [...q.items];
+            let attempts = 0;
+            do {
+                for (let i = shuffledItems.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [shuffledItems[i], shuffledItems[j]] = [shuffledItems[j], shuffledItems[i]];
+                }
+                attempts++;
+            } while (
+                shuffledItems.map(i => i.id).join(',') === q.correctOrder.join(',') &&
+                attempts < 10
+            );
+
+            // Build Card and Slot Geometry
+            state.cards = shuffledItems.map(item => ({
+                id: item.id,
+                label: item.label,
+                emoji: item.emoji,
+                x: 0,
+                y: 0,
+                targetX: 0,
+                targetY: 0,
+                width: 120,
+                height: 130,
+                slotIndex: null, // null = floating in top deck
+                isHovered: false,
+                isGrabbed: false
+            }));
+
+            state.slots = q.correctOrder.map((id, index) => ({
+                index: index,
+                label: `ลำดับที่ ${index + 1}`,
+                x: 0,
+                y: 0,
+                width: 130,
+                height: 140,
+                cardId: null // currently placed card ID
+            }));
+
+            // Use requestAnimationFrame to let DOM compute exact box sizes before positioning
+            requestAnimationFrame(repositionCardsAndSlots);
+        }
+
+        function repositionCardsAndSlots() {
+            if (!state.cards.length || !state.slots.length) return;
+
+            const w = canvas.width;
+            const h = canvas.height;
+
+            // Retrieve HTML element bounding rectangles to avoid visual overlapping
+            const promptEl = document.getElementById('game-prompt-container');
+            const actionsEl = document.getElementById('game-actions');
+            const headerEl = document.getElementById('game-header');
+
+            let topBoundary = 180; // Safe fallback
+            if (promptEl && !promptEl.classList.contains('hidden')) {
+                const pRect = promptEl.getBoundingClientRect();
+                topBoundary = pRect.bottom + 15;
+            } else if (headerEl && !headerEl.classList.contains('hidden')) {
+                topBoundary = headerEl.getBoundingClientRect().bottom + 20;
+            }
+
+            let bottomBoundary = h - 90; // Safe fallback
+            if (actionsEl && !actionsEl.classList.contains('hidden')) {
+                const aRect = actionsEl.getBoundingClientRect();
+                if (aRect.top > 0) {
+                    bottomBoundary = aRect.top - 15;
+                }
+            }
+
+            const availableHeight = Math.max(180, bottomBoundary - topBoundary);
+            const numItems = state.slots.length;
+            const isSmallScreen = w < 640;
+
+            // Calculate card size so both upper floating deck and lower target deck fit comfortably
+            const maxCardW = Math.min(isSmallScreen ? 80 : 125, (w - 40) / numItems - (isSmallScreen ? 8 : 14));
+            const maxCardHFromHeight = (availableHeight - 35) / 2.2;
+            
+            const cardW = Math.max(50, Math.min(maxCardW, maxCardHFromHeight / 1.15));
+            const cardH = cardW * 1.15;
+
+            const gapBetweenCards = isSmallScreen ? 8 : 14;
+
+            // Bottom Deck (Target Slots)
+            const totalSlotW = numItems * cardW + (numItems - 1) * gapBetweenCards;
+            const slotStartX = (w - totalSlotW) / 2;
+            const slotY = bottomBoundary - cardH;
+
+            state.slots.forEach((slot, i) => {
+                slot.width = cardW;
+                slot.height = cardH;
+                slot.x = slotStartX + i * (cardW + gapBetweenCards);
+                slot.y = slotY;
+            });
+
+            // Upper Deck (Floating Cards)
+            const totalCardW = numItems * cardW + (numItems - 1) * gapBetweenCards;
+            const cardStartX = (w - totalCardW) / 2;
+            const cardTopY = topBoundary + 10;
+
+            state.cards.forEach((card, i) => {
+                card.width = cardW;
+                card.height = cardH;
+
+                if (card.slotIndex !== null) {
+                    const sl = state.slots[card.slotIndex];
+                    if (sl) {
+                        card.targetX = sl.x;
+                        card.targetY = sl.y;
+                    }
+                } else if (!card.isGrabbed) {
+                    card.targetX = cardStartX + i * (cardW + gapBetweenCards);
+                    card.targetY = cardTopY;
+                }
+
+                if (card.x === 0 && card.y === 0) {
+                    card.x = card.targetX;
+                    card.y = card.targetY;
+                }
+            });
+        }
+
+        let handsTracking = null;
+        let cameraUtils = null;
+
+        function initMediaPipe() {
+            try {
+                handsTracking = new Hands({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                });
+
+                handsTracking.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.6,
+                    minTrackingConfidence: 0.6
+                });
+
+                handsTracking.onResults(onHandResults);
+
+                cameraUtils = new Camera(videoElement, {
+                    onFrame: async () => {
+                        if (state.gameActive && !state.useTouchMode) {
+                            await handsTracking.send({ image: videoElement });
+                        }
+                    },
+                    width: 1280,
+                    height: 720
+                });
+
+                cameraUtils.start().catch((err) => {
+                    console.warn("Camera access denied or unavailabe:", err);
+                    enableTouchFallback();
+                });
+            } catch (e) {
+                console.warn("MediaPipe failed to load, switching to Touch mode:", e);
+                enableTouchFallback();
+            }
+        }
+
+        function enableTouchFallback() {
+            state.useTouchMode = true;
+            document.getElementById('cam-dot').className = "w-2 h-2 rounded-full bg-amber-400";
+            document.getElementById('cam-mode-text').textContent = "Touch Mode";
+        }
+
+        function onHandResults(results) {
+            if (!state.gameActive || state.useTouchMode) return;
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                state.handDetected = true;
+                const landmarks = results.multiHandLandmarks[0];
+                state.landmarks = landmarks;
+
+                // Index Tip (8) for Cursor Tracking
+                // Mapped coordinates: x = (1 - landmark.x) * canvas.width for mirrored video alignment
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+
+                const mappedX = (1 - indexTip.x) * canvas.width;
+                const mappedY = indexTip.y * canvas.height;
+
+                state.rawCursor.x = mappedX;
+                state.rawCursor.y = mappedY;
+
+                // Smooth Cursor using Lerp
+                state.smoothCursor.x += (state.rawCursor.x - state.smoothCursor.x) * 0.4;
+                state.smoothCursor.y += (state.rawCursor.y - state.smoothCursor.y) * 0.4;
+
+                // Pinch Calculation (Thumb Tip 4 to Index Tip 8)
+                const dx = indexTip.x - thumbTip.x;
+                const dy = indexTip.y - thumbTip.y;
+                const pinchDistance = Math.sqrt(dx * dx + dy * dy);
+
+                // Pinch Thresholds
+                const PINCH_START = 0.045;
+                const PINCH_RELEASE = 0.065;
+
+                if (!state.isPinching && pinchDistance <= PINCH_START) {
+                    state.isPinching = true;
+                    handlePinchStart(state.smoothCursor.x, state.smoothCursor.y);
+                } else if (state.isPinching && pinchDistance >= PINCH_RELEASE) {
+                    state.isPinching = false;
+                    handlePinchRelease();
+                } else if (state.isPinching) {
+                    handlePinchMove(state.smoothCursor.x, state.smoothCursor.y);
+                } else {
+                    handleHover(state.smoothCursor.x, state.smoothCursor.y);
+                }
+
+            } else {
+                state.handDetected = false;
+                state.landmarks = null;
+                if (state.isPinching) {
+                    state.isPinching = false;
+                    handlePinchRelease();
+                }
+            }
+        }
+
+        function setupPointerEvents() {
+            canvas.addEventListener('pointerdown', (e) => {
+                if (!state.gameActive || !state.useTouchMode) return;
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                state.smoothCursor.x = x;
+                state.smoothCursor.y = y;
+                state.isPinching = true;
+                handlePinchStart(x, y);
+            });
+
+            canvas.addEventListener('pointermove', (e) => {
+                if (!state.gameActive || !state.useTouchMode) return;
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                state.smoothCursor.x = x;
+                state.smoothCursor.y = y;
+                if (state.isPinching) {
+                    handlePinchMove(x, y);
+                } else {
+                    handleHover(x, y);
+                }
+            });
+
+            const endPointer = (e) => {
+                if (!state.gameActive || !state.useTouchMode) return;
+                if (state.isPinching) {
+                    state.isPinching = false;
+                    handlePinchRelease();
+                }
+            };
+
+            canvas.addEventListener('pointerup', endPointer);
+            canvas.addEventListener('pointercancel', endPointer);
+        }
+
+        function isPointInRect(px, py, rx, ry, rw, rh) {
+            return px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
+        }
+
+        function handleHover(x, y) {
+            state.pinchState = "none";
+
+            // Check UI button collision
+            const checkBtnRect = document.getElementById('check-btn').getBoundingClientRect();
+            const hintBtnRect = document.getElementById('hint-btn').getBoundingClientRect();
+
+            if (isPointInRect(x, y, checkBtnRect.left, checkBtnRect.top, checkBtnRect.width, checkBtnRect.height) ||
+                isPointInRect(x, y, hintBtnRect.left, hintBtnRect.top, hintBtnRect.width, hintBtnRect.height)) {
+                state.pinchState = "hover";
+                return;
+            }
+
+            // Check Card Hovering
+            let foundCard = false;
+            for (let i = state.cards.length - 1; i >= 0; i--) {
+                const c = state.cards[i];
+                if (isPointInRect(x, y, c.x, c.y, c.width, c.height)) {
+                    c.isHovered = true;
+                    foundCard = true;
+                    state.pinchState = "hover";
+                } else {
+                    c.isHovered = false;
+                }
+            }
+        }
+
+        function handlePinchStart(x, y) {
+            sound.init();
+
+            // Check UI Buttons Click via Hand Pinch
+            const checkBtnRect = document.getElementById('check-btn').getBoundingClientRect();
+            if (isPointInRect(x, y, checkBtnRect.left, checkBtnRect.top, checkBtnRect.width, checkBtnRect.height)) {
+                checkAnswer();
+                state.pinchState = "grabbed";
+                return;
+            }
+
+            const hintBtnRect = document.getElementById('hint-btn').getBoundingClientRect();
+            if (isPointInRect(x, y, hintBtnRect.left, hintBtnRect.top, hintBtnRect.width, hintBtnRect.height)) {
+                useHint();
+                state.pinchState = "grabbed";
+                return;
+            }
+
+            // Try picking up a card (Pick top-most)
+            let grabbed = false;
+            for (let i = state.cards.length - 1; i >= 0; i--) {
+                const c = state.cards[i];
+                if (isPointInRect(x, y, c.x, c.y, c.width, c.height)) {
+                    state.draggedCard = c;
+                    c.isGrabbed = true;
+                    state.dragOffset.x = x - c.x;
+                    state.dragOffset.y = y - c.y;
+
+                    // If card was in a slot, clear the slot
+                    if (c.slotIndex !== null) {
+                        const sl = state.slots[c.slotIndex];
+                        if (sl) sl.cardId = null;
+                        c.slotIndex = null;
+                    }
+
+                    // Move grabbed card to top of render array
+                    state.cards.splice(i, 1);
+                    state.cards.push(c);
+
+                    grabbed = true;
+                    state.pinchState = "grabbed";
+                    sound.grab();
+                    break;
+                }
+            }
+
+            if (!grabbed) {
+                state.pinchState = "missed";
+            }
+        }
+
+        function handlePinchMove(x, y) {
+            if (state.draggedCard) {
+                state.draggedCard.x = x - state.dragOffset.x;
+                state.draggedCard.y = y - state.dragOffset.y;
+                state.draggedCard.targetX = state.draggedCard.x;
+                state.draggedCard.targetY = state.draggedCard.y;
+            }
+        }
+
+        function handlePinchRelease() {
+            if (state.draggedCard) {
+                const c = state.draggedCard;
+                c.isGrabbed = false;
+
+                // Find if released over a slot
+                const cardCenterX = c.x + c.width / 2;
+                const cardCenterY = c.y + c.height / 2;
+
+                let targetSlot = null;
+                for (let sl of state.slots) {
+                    if (isPointInRect(cardCenterX, cardCenterY, sl.x, sl.y, sl.width, sl.height)) {
+                        targetSlot = sl;
+                        break;
+                    }
+                }
+
+                if (targetSlot) {
+                    // Check if another card is already in this slot
+                    const existingCard = state.cards.find(card => card.slotIndex === targetSlot.index && card.id !== c.id);
+                    if (existingCard) {
+                        // Return existing card to top deck
+                        existingCard.slotIndex = null;
+                    }
+
+                    c.slotIndex = targetSlot.index;
+                    targetSlot.cardId = c.id;
+                    sound.snap();
+                } else {
+                    sound.release();
+                }
+
+                state.draggedCard = null;
+                repositionCardsAndSlots();
+            }
+            state.pinchState = "none";
+        }
+
+        function checkAnswer() {
+            if (state.isChecking || !state.gameActive) return;
+
+            const currentQ = state.currentQuestions[state.currentQuestionIndex];
+            
+            // Check if all slots are filled
+            const filledSlotsCount = state.slots.filter(s => s.cardId !== null).length;
+            if (filledSlotsCount < state.slots.length) {
+                sound.wrong();
+                showTemporaryToast("⚠️ กรุณาวางการ์ดให้ครบทุกช่องก่อนกดตรวจ!");
+                return;
+            }
+
+            state.isChecking = true;
+            let allCorrect = true;
+            state.wrongSlots = [];
+
+            // Verify order
+            state.slots.forEach((sl, index) => {
+                const expectedId = currentQ.correctOrder[index];
+                if (sl.cardId !== expectedId) {
+                    allCorrect = false;
+                    state.wrongSlots.push(index);
+                }
+            });
+
+            if (allCorrect) {
+                // Correct Sequence
+                sound.correct();
+                state.isCorrectAnswer = true;
+                state.score += 100;
+                scoreDisplay.textContent = state.score;
+
+                showExplanationModal(currentQ.explanation, () => {
+                    nextQuestion();
+                });
+            } else {
+                // Wrong Sequence
+                sound.wrong();
+                state.totalWrongAttempts++;
+                state.score = Math.max(0, state.score - 15);
+                scoreDisplay.textContent = state.score;
+
+                showTemporaryToast("❌ ลำดับยังไม่ถูกต้อง ลองสังเกตและสลับตำแหน่งดูอีกครั้งนะ!");
+                setTimeout(() => {
+                    state.isChecking = false;
+                }, 1500);
+            }
+        }
+
+        function useHint() {
+            if (state.score < 20) {
+                showTemporaryToast("คะแนนไม่พอสำหรับการขอคำใบ้!");
+                return;
+            }
+
+            sound.hint();
+            state.score = Math.max(0, state.score - 20);
+            scoreDisplay.textContent = state.score;
+
+            const currentQ = state.currentQuestions[state.currentQuestionIndex];
+            const firstCorrectId = currentQ.correctOrder[0];
+            
+            // Find card that belongs to first step
+            const firstCard = state.cards.find(c => c.id === firstCorrectId);
+            if (firstCard) {
+                state.hintHighlightIndex = firstCard.id;
+                showTemporaryToast(`💡 คำใบ้: ขั้นตอนแรกคือ "${firstCard.label}" ${firstCard.emoji}`);
+                
+                state.hintTimer = setTimeout(() => {
+                    state.hintHighlightIndex = null;
+                }, 3000);
+            }
+        }
+
+        function nextQuestion() {
+            state.currentQuestionIndex++;
+            if (state.currentQuestionIndex >= state.currentQuestions.length) {
+                endGame();
+            } else {
+                initCurrentQuestion();
+            }
+        }
+
+        function showTemporaryToast(message) {
+            const toast = document.createElement('div');
+            toast.className = "fixed bottom-24 left-1/2 transform -translate-x-1/2 z-50 glass-panel px-6 py-3 rounded-2xl text-white font-semibold text-sm border-indigo-400/50 shadow-2xl transition-all duration-300 animate-bounce text-center";
+            toast.textContent = message;
+            document.body.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 300);
+            }, 2500);
+        }
+
+        function showExplanationModal(explanationText, onContinue) {
+            const modal = document.createElement('div');
+            modal.className = "fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md";
+            modal.innerHTML = `
+                <div class="glass-panel w-full max-w-md rounded-3xl p-6 text-center border-emerald-500/50 shadow-2xl">
+                    <div class="text-4xl mb-2">🎉</div>
+                    <h2 class="text-xl font-bold text-emerald-300 mb-2">ลำดับถูกต้องสมบูรณ์!</h2>
+                    <p class="text-slate-200 text-sm leading-relaxed mb-6 bg-slate-900/60 p-4 rounded-2xl border border-slate-700/60 text-left">
+                        💡 <strong>เกร็ดความรู้:</strong> ${explanationText}
+                    </p>
+                    <button id="modal-next-btn" class="glass-button w-full py-3 rounded-xl font-bold text-white text-base bg-gradient-to-r from-emerald-500 to-teal-600">
+                        ลุยภารกิจถัดไป ➔
+                    </button>
+                </div>
+            `;
+            document.body.appendChild(modal);
+
+            document.getElementById('modal-next-btn').onclick = () => {
+                modal.remove();
+                onContinue();
+            };
+        }
+
+        function renderLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (state.gameActive) {
+                // Smooth Lerp Card Positions
+                state.cards.forEach(card => {
+                    if (!card.isGrabbed) {
+                        card.x += (card.targetX - card.x) * 0.25;
+                        card.y += (card.targetY - card.y) * 0.25;
+                    }
+                });
+
+                // 1. Draw Target Slots
+                drawSlots();
+
+                // 2. Draw Connection Arrows if sequence is correct
+                if (state.isCorrectAnswer) {
+                    drawConnectionArrows();
+                }
+
+                // 3. Draw Floating Cards
+                drawCards();
+
+                // 4. Draw Hand Mesh & Skeleton (If AR mode)
+                if (!state.useTouchMode && state.landmarks) {
+                    drawHandSkeleton();
+                }
+
+                // 5. Draw AR Pinch Cursor
+                drawCursor();
+            }
+
+            requestAnimationFrame(renderLoop);
+        }
+
+        function drawSlots() {
+            state.slots.forEach((sl, index) => {
+                const isWrong = state.wrongSlots.includes(index);
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.roundRect(sl.x, sl.y, sl.width, sl.height, 16);
+
+                if (isWrong) {
+                    ctx.fillStyle = "rgba(244, 63, 94, 0.25)";
+                    ctx.strokeStyle = "rgba(244, 63, 94, 0.8)";
+                    ctx.lineWidth = 3;
+                } else {
+                    ctx.fillStyle = "rgba(30, 41, 59, 0.5)";
+                    ctx.strokeStyle = "rgba(99, 102, 241, 0.4)";
+                    ctx.lineWidth = 2;
+                }
+
+                ctx.fill();
+                ctx.stroke();
+
+                // Slot Label
+                ctx.fillStyle = isWrong ? "#fca5a5" : "#a5b4fc";
+                ctx.font = "bold 13px Kanit";
+                ctx.textAlign = "center";
+                ctx.fillText(sl.label, sl.x + sl.width / 2, sl.y + 24);
+
+                // Slot Placeholder Icon
+                if (sl.cardId === null) {
+                    ctx.fillStyle = "rgba(255, 255, 255, 0.15)";
+                    ctx.font = "28px Kanit";
+                    ctx.fillText("📥", sl.x + sl.width / 2, sl.y + sl.height / 2 + 10);
+                }
+
+                ctx.restore();
+            });
+        }
+
+        function drawCards() {
+            state.cards.forEach(card => {
+                const isHinted = state.hintHighlightIndex === card.id;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.roundRect(card.x, card.y, card.width, card.height, 16);
+
+                // Backdrop Gradient
+                const grad = ctx.createLinearGradient(card.x, card.y, card.x, card.y + card.height);
+                if (card.isGrabbed) {
+                    grad.addColorStop(0, "rgba(59, 130, 246, 0.95)");
+                    grad.addColorStop(1, "rgba(37, 99, 235, 0.95)");
+                } else if (isHinted) {
+                    grad.addColorStop(0, "rgba(245, 158, 11, 0.9)");
+                    grad.addColorStop(1, "rgba(217, 119, 6, 0.9)");
+                } else if (card.isHovered) {
+                    grad.addColorStop(0, "rgba(51, 65, 85, 0.95)");
+                    grad.addColorStop(1, "rgba(30, 41, 59, 0.95)");
+                } else {
+                    grad.addColorStop(0, "rgba(30, 41, 59, 0.8)");
+                    grad.addColorStop(1, "rgba(15, 23, 42, 0.85)");
+                }
+                ctx.fillStyle = grad;
+                ctx.fill();
+
+                // Border Highlight
+                ctx.lineWidth = card.isGrabbed || isHinted ? 3 : 1.5;
+                ctx.strokeStyle = isHinted ? "#fbbf24" : (card.isGrabbed ? "#60a5fa" : (card.isHovered ? "#93c5fd" : "rgba(255, 255, 255, 0.2)"));
+                ctx.stroke();
+
+                // Elevation Drop Shadow when dragging
+                if (card.isGrabbed) {
+                    ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+                    ctx.shadowBlur = 16;
+                    ctx.shadowOffsetY = 8;
+                }
+
+                // Card Emoji
+                ctx.font = `${Math.min(card.width * 0.38, 38)}px Kanit`;
+                ctx.textAlign = "center";
+                ctx.fillText(card.emoji, card.x + card.width / 2, card.y + card.height * 0.48);
+
+                // Card Text Label
+                ctx.fillStyle = "#ffffff";
+                ctx.font = `bold ${Math.max(10, Math.min(card.width * 0.12, 13))}px Kanit`;
+                ctx.fillText(card.label, card.x + card.width / 2, card.y + card.height * 0.82, card.width - 8);
+
+                ctx.restore();
+            });
+        }
+
+        function drawConnectionArrows() {
+            ctx.save();
+            ctx.strokeStyle = "#10b981";
+            ctx.fillStyle = "#10b981";
+            ctx.lineWidth = 4;
+
+            for (let i = 0; i < state.slots.length - 1; i++) {
+                const s1 = state.slots[i];
+                const s2 = state.slots[i + 1];
+
+                const startX = s1.x + s1.width;
+                const startY = s1.y + s1.height / 2;
+                const endX = s2.x;
+                const endY = s2.y + s2.height / 2;
+
+                ctx.beginPath();
+                ctx.moveTo(startX + 2, startY);
+                ctx.lineTo(endX - 2, endY);
+                ctx.stroke();
+
+                // Arrow Head
+                ctx.beginPath();
+                ctx.arc(endX - 4, endY, 6, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+
+        function drawHandSkeleton() {
+            if (!state.landmarks) return;
+
+            ctx.save();
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = "rgba(99, 102, 241, 0.5)";
+            ctx.fillStyle = "rgba(165, 180, 252, 0.8)";
+
+            // Mapped Landmark Coordinates for direct canvas overlay
+            const points = state.landmarks.map(lm => ({
+                x: (1 - lm.x) * canvas.width,
+                y: lm.y * canvas.height
+            }));
+
+            // MediaPipe Hand Connections Indices
+            const connections = [
+                [0,1],[1,2],[2,3],[3,4],
+                [0,5],[5,6],[6,7],[7,8],
+                [5,9],[9,10],[10,11],[11,12],
+                [9,13],[13,14],[14,15],[15,16],
+                [13,17],[17,18],[18,19],[19,20],[0,17]
+            ];
+
+            connections.forEach(([i, j]) => {
+                ctx.beginPath();
+                ctx.moveTo(points[i].x, points[i].y);
+                ctx.lineTo(points[j].x, points[j].y);
+                ctx.stroke();
+            });
+
+            points.forEach(pt => {
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            ctx.restore();
+        }
+
+        function drawCursor() {
+            const { x, y } = state.smoothCursor;
+
+            ctx.save();
+            ctx.beginPath();
+
+            if (state.pinchState === "grabbed") {
+                // Grabbed Success Ring (Green + ✔️)
+                ctx.arc(x, y, 22, 0, Math.PI * 2);
+                ctx.fillStyle = "rgba(16, 185, 129, 0.3)";
+                ctx.fill();
+                ctx.strokeStyle = "#10b981";
+                ctx.lineWidth = 4;
+                ctx.stroke();
+
+                ctx.fillStyle = "#ffffff";
+                ctx.font = "bold 14px Kanit";
+                ctx.textAlign = "center";
+                ctx.fillText("✔️", x, y + 5);
+
+            } else if (state.pinchState === "hover") {
+                // Hover Dashed Ring (Yellow)
+                ctx.arc(x, y, 24, 0, Math.PI * 2);
+                ctx.setLineDash([6, 6]);
+                ctx.strokeStyle = "#f59e0b";
+                ctx.lineWidth = 3;
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.arc(x, y, 6, 0, Math.PI * 2);
+                ctx.fillStyle = "#fbbf24";
+                ctx.fill();
+
+            } else if (state.pinchState === "missed") {
+                // Missed Pinch Ring (Red)
+                ctx.arc(x, y, 20, 0, Math.PI * 2);
+                ctx.strokeStyle = "#f43f5e";
+                ctx.lineWidth = 3;
+                ctx.stroke();
+
+            } else {
+                // Normal Cursor Ring (Cyan / Blue)
+                ctx.arc(x, y, 16, 0, Math.PI * 2);
+                ctx.strokeStyle = "#38bdf8";
+                ctx.lineWidth = 3;
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.arc(x, y, 5, 0, Math.PI * 2);
+                ctx.fillStyle = "#0284c7";
+                ctx.fill();
+            }
+
+            ctx.restore();
+        }
+
+        function loadLeaderboard() {
+            try {
+                const raw = localStorage.getItem(LEADERBOARD_KEY);
+                return raw ? JSON.parse(raw) : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function saveLeaderboardScore(entry) {
+            try {
+                let board = loadLeaderboard();
+                board.push(entry);
+
+                // Sort: Score (Desc) -> Correct (Desc) -> WrongAttempts (Asc) -> CompletionTime (Asc)
+                board.sort((a, b) => {
+                    if (b.score !== a.score) return b.score - a.score;
+                    if (b.correct !== a.correct) return b.correct - a.correct;
+                    if (a.wrongAttempts !== b.wrongAttempts) return a.wrongAttempts - b.wrongAttempts;
+                    return a.completionTimeMs - b.completionTimeMs;
+                });
+
+                // Keep Top 50
+                board = board.slice(0, 50);
+                localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(board));
+            } catch (e) {
+                console.error("Failed to save leaderboard:", e);
+            }
+        }
+
+        function renderLeaderboardUI() {
+            const listContainer = document.getElementById('leaderboard-list');
+            listContainer.innerHTML = '';
+
+            const board = loadLeaderboard();
+            if (board.length === 0) {
+                listContainer.innerHTML = `
+                    <div class="py-12 text-slate-400 text-sm">
+                        ยังไม่มีผู้เล่นในตารางอันดับ ร่วมเป็นคนแรกเลย!
+                    </div>
+                `;
+                return;
+            }
+
+            board.slice(0, 10).forEach((item, index) => {
+                const el = document.createElement('div');
+                let badgeColor = "bg-slate-800 text-slate-300 border-slate-700";
+                let rankIcon = `#${index + 1}`;
+
+                if (index === 0) {
+                    badgeColor = "bg-amber-500/20 text-amber-300 border-amber-500/50";
+                    rankIcon = "🥇 1";
+                } else if (index === 1) {
+                    badgeColor = "bg-slate-300/20 text-slate-200 border-slate-400/50";
+                    rankIcon = "🥈 2";
+                } else if (index === 2) {
+                    badgeColor = "bg-amber-700/20 text-amber-400 border-amber-700/50";
+                    rankIcon = "🥉 3";
+                }
+
+                const minutes = Math.floor((item.completionTimeMs || 0) / 60000);
+                const seconds = Math.floor(((item.completionTimeMs || 0) % 60000) / 1000);
+                const timeStr = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+
+                el.className = `flex items-center justify-between p-3 mb-2 rounded-2xl border ${badgeColor} transition`;
+                el.innerHTML = `
+                    <div class="flex items-center gap-3">
+                        <span class="font-extrabold text-xs px-2.5 py-1 rounded-xl bg-slate-900/60 border border-slate-700">${rankIcon}</span>
+                        <div class="text-left">
+                            <span class="font-bold text-sm text-white block">${escapeHTML(item.name)}</span>
+                            <span class="text-[11px] text-slate-400">ตอบถูก ${item.correct}/${item.totalQuestions} | เวลา ${timeStr}</span>
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <span class="font-black text-lg text-yellow-400 block">${item.score}</span>
+                        <span class="text-[10px] text-slate-400">คะแนน</span>
+                    </div>
+                `;
+                listContainer.appendChild(el);
+            });
+        }
+
+        function escapeHTML(str) {
+            return String(str).replace(/[&<>"']/g, function (m) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m];
+            });
+        }
+
+        function startGame(useTouch) {
+            const nameInput = playerNameInput.value.trim();
+            state.playerName = nameInput.length > 0 ? nameInput : "นักวิทยาศาสตร์น้อย";
+            playerDisplayName.textContent = state.playerName;
+
+            state.useTouchMode = useTouch;
+            state.score = 0;
+            state.totalWrongAttempts = 0;
+            state.currentQuestionIndex = 0;
+            state.currentQuestions = getRandomizedQuestions();
+            state.startTimeMs = Date.now();
+            state.gameActive = true;
+
+            startScreen.classList.add('hidden');
+            instructionsScreen.classList.remove('hidden');
+
+            if (!useTouch) {
+                initMediaPipe();
+            } else {
+                enableTouchFallback();
+            }
+        }
+
+        function endGame() {
+            state.gameActive = false;
+            state.completionTimeMs = Date.now() - state.startTimeMs;
+
+            const totalQ = state.currentQuestions.length;
+            const percentage = Math.round((state.score / (totalQ * 100)) * 100);
+
+            // Save Entry to Leaderboard
+            saveLeaderboardScore({
+                name: state.playerName,
+                score: state.score,
+                correct: totalQ,
+                wrongAttempts: state.totalWrongAttempts,
+                totalQuestions: totalQ,
+                percentage: percentage,
+                completionTimeMs: state.completionTimeMs,
+                playedAt: new Date().toISOString()
+            });
+
+            // Update Results Screen UI
+            document.getElementById('result-player-name').textContent = `คุณ: ${state.playerName}`;
+            document.getElementById('final-score').textContent = state.score;
+            document.getElementById('final-percentage').textContent = `${percentage}%`;
+            document.getElementById('final-correct-ratio').textContent = `ตอบถูกครบทุกข้อ (${totalQ}/${totalQ})`;
+            document.getElementById('final-wrong-count').textContent = `${state.totalWrongAttempts} ครั้ง`;
+
+            const minutes = Math.floor(state.completionTimeMs / 60000);
+            const seconds = Math.floor((state.completionTimeMs % 60000) / 1000);
+            document.getElementById('final-time-taken').textContent = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+
+            let rankTitle = "นักวิจัยยอดเยี่ยม 🌟";
+            if (percentage >= 90) rankTitle = "ปรมาจารย์วงจรชีวิต 🥇";
+            else if (percentage >= 70) rankTitle = "นักวิทยาศาสตร์ผู้เชี่ยวชาญ 🥈";
+            else rankTitle = "นักสำรวจธรรมชาติ 🥉";
+
+            document.getElementById('grade-badge').textContent = `ระดับ: ${rankTitle}`;
+
+            gameHeader.classList.add('hidden');
+            gamePromptContainer.classList.add('hidden');
+            gameActions.classList.add('hidden');
+            resultScreen.classList.remove('hidden');
+        }
+
+        document.getElementById('start-ar-btn').onclick = () => startGame(false);
+        document.getElementById('start-touch-btn').onclick = () => startGame(true);
+
+        document.getElementById('begin-experiment-btn').onclick = () => {
+            instructionsScreen.classList.add('hidden');
+            gameHeader.classList.remove('hidden');
+            gamePromptContainer.classList.remove('hidden');
+            gameActions.classList.remove('hidden');
+
+            initCurrentQuestion();
+        };
+
+        document.getElementById('check-btn').onclick = () => checkAnswer();
+        document.getElementById('hint-btn').onclick = () => useHint();
+
+        document.getElementById('sound-toggle-btn').onclick = () => {
+            sound.enabled = !sound.enabled;
+            document.getElementById('sound-toggle-btn').textContent = sound.enabled ? "🔊" : "🔇";
+        };
+
+        document.getElementById('open-leaderboard-btn').onclick = () => {
+            renderLeaderboardUI();
+            leaderboardScreen.classList.remove('hidden');
+        };
+
+        document.getElementById('show-leaderboard-from-result-btn').onclick = () => {
+            renderLeaderboardUI();
+            leaderboardScreen.classList.remove('hidden');
+        };
+
+        document.getElementById('close-leaderboard-btn').onclick = () => leaderboardScreen.classList.add('hidden');
+        document.getElementById('back-from-leaderboard-btn').onclick = () => leaderboardScreen.classList.add('hidden');
+
+        document.getElementById('restart-game-btn').onclick = () => {
+            resultScreen.classList.add('hidden');
+            startScreen.classList.remove('hidden');
+        };
+
+        // Pause/resume tracking when page tab is switched
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                if (cameraUtils) cameraUtils.stop();
+            } else if (state.gameActive && !state.useTouchMode && cameraUtils) {
+                cameraUtils.start();
+            }
+        });
+
+        // Initialize Canvas Resize and Event Listeners on DOM Load
+        window.onload = function () {
+            resizeCanvas();
+            setupPointerEvents();
+            requestAnimationFrame(renderLoop);
+        };
+    </script>
+</body>
+</html>
